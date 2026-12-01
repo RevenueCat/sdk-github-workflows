@@ -66,7 +66,7 @@ jobs:
           # triggers), so scan the latest few for the head SHA. On `synchronize`
           # the pipeline may not exist yet; with dynamic config the release
           # workflow appears only after setup. Poll briefly.
-          MAX_ATTEMPTS=6
+          MAX_ATTEMPTS=18
           SLEEP_SECONDS=10
           APPROVAL_JOB=""
           WORKFLOW_ID=""
