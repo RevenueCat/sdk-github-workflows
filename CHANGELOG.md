@@ -1,5 +1,12 @@
 # Changelog
 
+## [11.2.1](https://github.com/RevenueCat/sdk-github-workflows/compare/v11.2.0...v11.2.1) (2026-12-01)
+
+
+### Fixed
+
+* wait up to three minutes for the release approval job ([#28](https://github.com/RevenueCat/sdk-github-workflows/issues/28)) ([1ce760f](https://github.com/RevenueCat/sdk-github-workflows/commit/1ce760f676d0f87cf2726ea8715d00207275782a))
+
 ## [11.2.0](https://github.com/RevenueCat/sdk-github-workflows/compare/v11.1.1...v11.2.0) (2026-11-20)
 
 
