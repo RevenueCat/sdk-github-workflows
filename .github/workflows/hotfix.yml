@@ -1,6 +1,6 @@
 name: Hotfix
 
-# Reusable workflow: handles `@rcgitbot hotfix <major>` PR comments by
+# Reusable workflow: handles `@rcgitbot hotfix [<folder>] <major>` PR comments by
 # triggering a CircleCI pipeline on the default branch with the `hotfix` action,
 # which runs the fastlane `hotfix` lane. This workflow checks the comment format
 # and the commenter's write access, then reacts to the comment; the CircleCI job
@@ -13,8 +13,9 @@ name: Hotfix
 # cannot exceed its caller's permissions.
 #
 # A repository with several SDKs, each in a top-level folder with its own
-# CircleCI pipeline, passes `sdk_pipeline_ids`. The SDK is then the one folder
-# the PR changes, and its pipeline starts with that folder as `sdk_root`.
+# CircleCI pipeline, passes `sdk_pipeline_ids`. The SDK is the folder named in
+# the comment, or else the one SDK folder the PR changes, and its pipeline
+# starts with that folder as `sdk_root`.
 
 on:
   workflow_call:
@@ -50,18 +51,24 @@ jobs:
         id: parse
         env:
           COMMENT: ${{ github.event.comment.body }}
+          SDK_PIPELINE_IDS: ${{ inputs.sdk_pipeline_ids }}
         run: |
           set -euo pipefail
           export LC_ALL=C
           shopt -s nocasematch
 
           FIRST_LINE="${COMMENT%%$'\n'*}"
-          PATTERN='^@rcgitbot hotfix ([0-9]+)[[:space:]]*$'
+          PATTERN='^@rcgitbot hotfix (([a-z0-9-]+)[[:space:]]+)?([0-9]+)[[:space:]]*$'
           if [[ ! "$FIRST_LINE" =~ $PATTERN ]]; then
-            echo "::error::Expected '@rcgitbot hotfix <major>'."
+            echo "::error::Expected '@rcgitbot hotfix <major>' or '@rcgitbot hotfix <folder> <major>'."
             exit 1
           fi
-          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          if [[ -n "${BASH_REMATCH[2]}" && -z "$SDK_PIPELINE_IDS" ]]; then
+            echo "::error::This repository has one SDK: expected '@rcgitbot hotfix <major>'."
+            exit 1
+          fi
+          echo "folder=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[3]}" >> "$GITHUB_OUTPUT"
 
       - name: Check commenter permission
         env:
@@ -84,21 +91,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.issue.number }}
           SDK_PIPELINE_IDS: ${{ inputs.sdk_pipeline_ids }}
+          FOLDER: ${{ steps.parse.outputs.folder }}
         run: |
           set -euo pipefail
 
-          FOLDERS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename' \
-            | sed -n 's|/.*||p' | sort -u)
-          if [[ "$(wc -l <<< "$FOLDERS")" -ne 1 || -z "$FOLDERS" ]]; then
-            echo "::error::A hotfix needs a PR that changes one SDK folder, and this one changes: ${FOLDERS//$'\n'/ }"
-            exit 1
+          if [[ -z "$FOLDER" ]]; then
+            CHANGED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            FOLDER=$(jq -rn --arg changed "$CHANGED" --argjson ids "$SDK_PIPELINE_IDS" \
+              '[$changed | split("\n")[] | select(contains("/")) | split("/")[0] | select(. as $folder | $ids | has($folder))]
+               | unique | join(" ")')
+            if [[ -z "$FOLDER" || "$FOLDER" == *" "* ]]; then
+              echo "::error::Name the SDK with '@rcgitbot hotfix <folder> <major>': this PR changes ${FOLDER:-no SDK folder}."
+              exit 1
+            fi
           fi
-          PIPELINE_ID=$(jq -r --arg folder "$FOLDERS" '.[$folder] // empty' <<< "$SDK_PIPELINE_IDS")
+          PIPELINE_ID=$(jq -r --arg folder "$FOLDER" '.[$folder] // empty' <<< "$SDK_PIPELINE_IDS")
           if [[ -z "$PIPELINE_ID" ]]; then
-            echo "::error::'$FOLDERS' has no pipeline in sdk_pipeline_ids."
+            echo "::error::'$FOLDER' has no pipeline in sdk_pipeline_ids."
             exit 1
           fi
-          echo "folder=$FOLDERS" >> "$GITHUB_OUTPUT"
+          echo "folder=$FOLDER" >> "$GITHUB_OUTPUT"
           echo "pipeline_id=$PIPELINE_ID" >> "$GITHUB_OUTPUT"
 
       - name: Trigger CircleCI pipeline
