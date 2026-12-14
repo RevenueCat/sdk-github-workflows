@@ -1,0 +1,51 @@
+name: Dispatch Issue Triage
+
+# Reusable workflow: when an issue is opened, asks the triage workflow in
+# RevenueCat/purr to triage it. Only the repository name and issue number are
+# sent; the issue title and body are never read here.
+#
+# Callers are expected to trigger this on `issues: [opened]` and to define a
+# `purr-triage` environment, restricted to the default branch, holding the two
+# secrets below. Environment secrets must still be passed by name.
+
+on:
+  workflow_call:
+    secrets:
+      PURR_TRIAGE_APP_CLIENT_ID:
+        required: true
+      PURR_TRIAGE_APP_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues' && github.event.action == 'opened'
+    timeout-minutes: 5
+    environment: purr-triage
+    permissions: {}
+
+    steps:
+      - name: Create dispatch token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.PURR_TRIAGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PURR_TRIAGE_APP_PRIVATE_KEY }}
+          owner: RevenueCat
+          repositories: purr
+          permission-actions: write
+
+      - name: Dispatch triage
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh api --silent --method POST \
+            repos/RevenueCat/purr/actions/workflows/triage-issue.yml/dispatches \
+            -f ref=main \
+            -f "inputs[repo]=$ISSUE_REPO" \
+            -f "inputs[issue_number]=$ISSUE_NUMBER"
+          echo "Requested triage for $ISSUE_REPO#$ISSUE_NUMBER"
