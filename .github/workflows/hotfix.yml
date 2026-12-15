@@ -1,6 +1,6 @@
 name: Hotfix
 
-# Reusable workflow: handles `@rcgitbot hotfix <major>` PR comments by
+# Reusable workflow: handles `@rcgitbot hotfix [<folder>] <major>` PR comments by
 # triggering a CircleCI pipeline on the default branch with the `hotfix` action,
 # which runs the fastlane `hotfix` lane. This workflow checks the comment format
 # and the commenter's write access, then reacts to the comment; the CircleCI job
@@ -11,9 +11,19 @@ name: Hotfix
 # Callers trigger this on `issue_comment: [created]` and must grant the calling
 # job `issues: write` and `pull-requests: write`, since a called workflow
 # cannot exceed its caller's permissions.
+#
+# A repository with several SDKs, each in a top-level folder with its own
+# CircleCI pipeline, passes `sdk_pipeline_ids`. The SDK is the folder named in
+# the comment, or else the one SDK folder the PR changes, and its pipeline
+# starts with that folder as `sdk_root`.
 
 on:
   workflow_call:
+    inputs:
+      sdk_pipeline_ids:
+        description: 'JSON object from SDK folder to the ID of its CircleCI pipeline definition, like {"cordova": "<uuid>"}'
+        type: string
+        default: ''
     secrets:
       CIRCLECI_TOKEN:
         required: true
@@ -41,18 +51,24 @@ jobs:
         id: parse
         env:
           COMMENT: ${{ github.event.comment.body }}
+          SDK_PIPELINE_IDS: ${{ inputs.sdk_pipeline_ids }}
         run: |
           set -euo pipefail
           export LC_ALL=C
           shopt -s nocasematch
 
           FIRST_LINE="${COMMENT%%$'\n'*}"
-          PATTERN='^@rcgitbot hotfix ([0-9]+)[[:space:]]*$'
+          PATTERN='^@rcgitbot hotfix (([a-z0-9-]+)[[:space:]]+)?([0-9]+)[[:space:]]*$'
           if [[ ! "$FIRST_LINE" =~ $PATTERN ]]; then
-            echo "::error::Expected '@rcgitbot hotfix <major>'."
+            echo "::error::Expected '@rcgitbot hotfix <major>' or '@rcgitbot hotfix <folder> <major>'."
             exit 1
           fi
-          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          if [[ -n "${BASH_REMATCH[2]}" && -z "$SDK_PIPELINE_IDS" ]]; then
+            echo "::error::This repository has one SDK: expected '@rcgitbot hotfix <major>'."
+            exit 1
+          fi
+          echo "folder=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[3]}" >> "$GITHUB_OUTPUT"
 
       - name: Check commenter permission
         env:
@@ -68,26 +84,72 @@ jobs:
             exit 1
           fi
 
+      - name: Find the SDK of the PR
+        id: sdk
+        if: inputs.sdk_pipeline_ids != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          SDK_PIPELINE_IDS: ${{ inputs.sdk_pipeline_ids }}
+          FOLDER: ${{ steps.parse.outputs.folder }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$FOLDER" ]]; then
+            CHANGED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            FOLDER=$(jq -rn --arg changed "$CHANGED" --argjson ids "$SDK_PIPELINE_IDS" \
+              '[$changed | split("\n")[] | select(contains("/")) | split("/")[0] | select(. as $folder | $ids | has($folder))]
+               | unique | join(" ")')
+            if [[ -z "$FOLDER" || "$FOLDER" == *" "* ]]; then
+              echo "::error::Name the SDK with '@rcgitbot hotfix <folder> <major>': this PR changes ${FOLDER:-no SDK folder}."
+              exit 1
+            fi
+          fi
+          PIPELINE_ID=$(jq -r --arg folder "$FOLDER" '.[$folder] // empty' <<< "$SDK_PIPELINE_IDS")
+          if [[ -z "$PIPELINE_ID" ]]; then
+            echo "::error::'$FOLDER' has no pipeline in sdk_pipeline_ids."
+            exit 1
+          fi
+          echo "folder=$FOLDER" >> "$GITHUB_OUTPUT"
+          echo "pipeline_id=$PIPELINE_ID" >> "$GITHUB_OUTPUT"
+
       - name: Trigger CircleCI pipeline
         env:
           CCI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PR_NUMBER: ${{ github.event.issue.number }}
           VERSION: ${{ steps.parse.outputs.version }}
+          SDK_FOLDER: ${{ steps.sdk.outputs.folder }}
+          PIPELINE_ID: ${{ steps.sdk.outputs.pipeline_id }}
         run: |
           set -euo pipefail
 
-          BODY_JSON=$(jq -n \
-            --arg branch "$DEFAULT_BRANCH" \
+          PARAMETERS=$(jq -n \
             --argjson pr "$PR_NUMBER" \
             --arg version "$VERSION" \
-            '{branch: $branch, parameters: {action: "hotfix", hotfix_pr: $pr, hotfix_version: $version}}')
+            '{action: "hotfix", hotfix_pr: $pr, hotfix_version: $version}')
+          if [[ -n "$PIPELINE_ID" ]]; then
+            # A CircleCI project with several pipelines only starts one by its ID.
+            ENDPOINT=pipeline/run
+            BODY_JSON=$(jq -n \
+              --arg branch "$DEFAULT_BRANCH" \
+              --arg definition "$PIPELINE_ID" \
+              --arg folder "$SDK_FOLDER" \
+              --argjson parameters "$PARAMETERS" \
+              '{definition_id: $definition, config: {branch: $branch}, checkout: {branch: $branch},
+                parameters: ($parameters + {sdk_root: $folder})}')
+          else
+            ENDPOINT=pipeline
+            BODY_JSON=$(jq -n --arg branch "$DEFAULT_BRANCH" --argjson parameters "$PARAMETERS" \
+              '{branch: $branch, parameters: $parameters}')
+          fi
 
           HTTP_STATUS=$(curl -s --max-time 15 -o "$RUNNER_TEMP/pipeline.json" -w "%{http_code}" -X POST \
             -H "Circle-Token: $CCI_TOKEN" \
             -H "Content-Type: application/json" \
             -d "$BODY_JSON" \
-            "https://circleci.com/api/v2/project/gh/$GITHUB_REPOSITORY/pipeline")
+            "https://circleci.com/api/v2/project/gh/$GITHUB_REPOSITORY/$ENDPOINT")
 
           if [[ "$HTTP_STATUS" != 2* ]]; then
             echo "::error::Failed to trigger pipeline. CircleCI returned HTTP $HTTP_STATUS"
