@@ -1,5 +1,12 @@
 # Changelog
 
+## [11.3.0](https://github.com/RevenueCat/sdk-github-workflows/compare/v11.2.1...v11.3.0) (2026-12-15)
+
+
+### Added
+
+* hotfix an SDK of a repository with several ([#30](https://github.com/RevenueCat/sdk-github-workflows/issues/30)) ([3a2c25c](https://github.com/RevenueCat/sdk-github-workflows/commit/3a2c25cfad1f5e433a851534a8833cfe4f195149))
+
 ## [11.2.1](https://github.com/RevenueCat/sdk-github-workflows/compare/v11.2.0...v11.2.1) (2026-12-01)
 
 
