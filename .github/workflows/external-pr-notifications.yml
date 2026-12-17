@@ -22,8 +22,6 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          text="New external PR on *$REPOSITORY* by <https://github.com/$AUTHOR|$AUTHOR>: <$PR_URL|#$PR_NUMBER $safe_title>"
-
           jq -n \
             --arg repo "$REPOSITORY" \
             --arg author "$AUTHOR" \
