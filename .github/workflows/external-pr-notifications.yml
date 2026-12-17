@@ -22,12 +22,57 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          safe_title=${PR_TITLE//&/\&amp;}
-          safe_title=${safe_title//</\&lt;}
-          safe_title=${safe_title//>/\&gt;}
-
           text="New external PR on *$REPOSITORY* by <https://github.com/$AUTHOR|$AUTHOR>: <$PR_URL|#$PR_NUMBER $safe_title>"
 
-          jq -n --arg text "$text" '{text: $text, unfurl_links: false, unfurl_media: false}' \
+          jq -n \
+            --arg repo "$REPOSITORY" \
+            --arg author "$AUTHOR" \
+            --arg number "$PR_NUMBER" \
+            --arg title "$PR_TITLE" \
+            --arg url "$PR_URL" '{
+              text: "New external PR on \($repo) by \($author): #\($number) \($url)",
+              mrkdwn: false,
+              unfurl_links: false,
+              unfurl_media: false,
+              blocks: [
+                {
+                  type: "rich_text",
+                  elements: [
+                    {
+                      type: "rich_text_section",
+                      elements: [
+                        {
+                          type: "text",
+                          text: "New external PR on "
+                        },
+                        {
+                          type: "text",
+                          text: $repo,
+                          style: {bold: true}
+                        },
+                        {
+                          type: "text",
+                          text: " by "
+                        },
+                        {
+                          type: "link",
+                          url: "https://github.com/\($author)",
+                          text: $author
+                        },
+                        {
+                          type: "text",
+                          text: ": "
+                        },
+                        {
+                          type: "link",
+                          url: $url,
+                          text: "#\($number) \($title)"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }' \
             | curl --silent --fail --show-error --max-time 15 \
                 -X POST -H 'Content-type: application/json' --data @- "$WEBHOOK_URL"
